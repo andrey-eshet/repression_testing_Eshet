@@ -69,11 +69,9 @@ jobs:
           tar -xzf allure.tgz
           echo "$PWD/allure-2.34.0/bin" >> "$GITHUB_PATH"
 
-      - name: Build pytest command
-        id: cmd
+      - name: Build pytest args
+        id: args
         run: |
-          CMD="python -m pytest -v --tb=long -s"
-
           MARKERS=""
           if [ "${{ inputs.passengers }}" != "all" ]; then
             MARKERS="${{ inputs.passengers }}"
@@ -85,19 +83,13 @@ jobs:
               MARKERS="${{ inputs.product }}"
             fi
           fi
-          if [ -n "$MARKERS" ]; then
-            CMD="$CMD -m \"$MARKERS\""
-          fi
+          echo "markers=$MARKERS" >> "$GITHUB_OUTPUT"
 
+          KFILTER=""
           if [ "${{ inputs.position }}" != "all" ]; then
-            CMD="$CMD -k \"${{ inputs.position }}\""
+            KFILTER="${{ inputs.position }}"
           fi
-
-          echo "cmd=$CMD" >> "$GITHUB_OUTPUT"
-          echo "### Test command:" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "$CMD" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "kfilter=$KFILTER" >> "$GITHUB_OUTPUT"
 
       - name: Run tests
         env:
@@ -105,7 +97,21 @@ jobs:
           HEADLESS: "true"
           SEARCH_TIMEOUT: "90000"
           PAGE_TIMEOUT: "45000"
-        run: eval ${{ steps.cmd.outputs.cmd }} || true
+          PYTEST_MARKERS: ${{ steps.args.outputs.markers }}
+          PYTEST_KFILTER: ${{ steps.args.outputs.kfilter }}
+        run: |
+          CMD="python -m pytest -v --tb=long -s"
+          if [ -n "$PYTEST_MARKERS" ]; then
+            CMD="$CMD -m '$PYTEST_MARKERS'"
+          fi
+          if [ -n "$PYTEST_KFILTER" ]; then
+            CMD="$CMD -k '$PYTEST_KFILTER'"
+          fi
+          echo "### Test command:" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$CMD" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          eval $CMD || true
 
       - name: Build report name
         id: report
