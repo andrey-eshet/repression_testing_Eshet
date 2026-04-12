@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>Eshet Tours — Regression Test Reports</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; background: #0d1117; color: #e6edf3; }
+    h1 { border-bottom: 1px solid #30363d; padding-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 24px; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; text-decoration: none; color: #e6edf3; transition: border-color 0.2s; }
+    .card:hover { border-color: #58a6ff; }
+    .card h3 { margin: 0 0 8px; color: #58a6ff; }
+    .card p { margin: 0; font-size: 14px; color: #8b949e; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; margin-left: 4px; }
+    .single { background: #1f6feb33; color: #58a6ff; }
+    .family { background: #8957e533; color: #bc8cff; }
+  </style>
+</head>
+<body>
+  <h1>Eshet Tours — Regression Test Reports</h1>
+  <p>דוחות בדיקות רגרסיה אוטומטיות. לחצו על כרטיס לצפייה בדוח Allure.</p>
+  <div class="grid" id="reports"></div>
+  <script>
+    const labels = {
+      organized: 'מאורגנים', packages: 'חבילות נופש', flight_hotel: 'טיסה ומלון',
+      flights: 'טיסות', internal_flights: 'טיסות פנים', hotels: 'מלונות חו"ל',
+      domestic: 'מלונות פנים', all: 'הכל', single: 'יחיד', family: 'משפחה',
+      first: 'ראשון', middle: 'אמצעי', last: 'אחרון'
+    };
+    const reportDirs = REPORT_DIRS_PLACEHOLDER;
+    const grid = document.getElementById('reports');
+    reportDirs.forEach(dir => {
+      const parts = dir.split('-');
+      const passengers = parts[0];
+      const product = parts.slice(1, -1).join('_');
+      const position = parts[parts.length - 1];
+      const a = document.createElement('a');
+      a.className = 'card'; a.href = dir + '/';
+      a.innerHTML = '<h3>' + (labels[product]||product) + '</h3>'
+        + '<p><span class="badge ' + passengers + '">' + (labels[passengers]||passengers) + '</span>'
+        + ' <span class="badge">' + (labels[position]||position) + '</span></p>';
+      grid.appendChild(a);
+    });
+  </script>
+</body>
+</html>
