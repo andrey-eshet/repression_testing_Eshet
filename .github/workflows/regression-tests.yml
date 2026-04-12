@@ -1,0 +1,234 @@
+name: Regression Tests
+
+on:
+  # Manual trigger with options
+  workflow_dispatch:
+    inputs:
+      product:
+        description: "Product type"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - organized
+          - packages
+          - flight_hotel
+          - flights
+          - internal_flights
+          - hotels
+          - domestic
+      passengers:
+        description: "Passenger config"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - single
+          - family
+      position:
+        description: "Result position"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - first
+          - middle
+          - last
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Install Playwright browsers
+        run: |
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Build pytest command
+        id: cmd
+        run: |
+          CMD="python -m pytest -v --tb=short"
+
+          # Marker filter
+          MARKERS=""
+          if [ "${{ inputs.passengers }}" != "all" ]; then
+            MARKERS="${{ inputs.passengers }}"
+          fi
+          if [ "${{ inputs.product }}" != "all" ]; then
+            if [ -n "$MARKERS" ]; then
+              MARKERS="$MARKERS and ${{ inputs.product }}"
+            else
+              MARKERS="${{ inputs.product }}"
+            fi
+          fi
+          if [ -n "$MARKERS" ]; then
+            CMD="$CMD -m \"$MARKERS\""
+          fi
+
+          # Position filter
+          if [ "${{ inputs.position }}" != "all" ]; then
+            CMD="$CMD -k \"${{ inputs.position }}\""
+          fi
+
+          echo "cmd=$CMD" >> "$GITHUB_OUTPUT"
+          echo "### Test command:" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$CMD" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run tests
+        env:
+          BASE_URL: https://stage.eshet.com
+          HEADLESS: "true"
+          SEARCH_TIMEOUT: "90000"
+          PAGE_TIMEOUT: "45000"
+        run: |
+          eval ${{ steps.cmd.outputs.cmd }} || true
+
+      - name: Get Allure history
+        uses: actions/checkout@v4
+        if: always()
+        continue-on-error: true
+        with:
+          ref: gh-pages
+          path: gh-pages
+
+      - name: Build report name
+        id: report
+        if: always()
+        run: |
+          NAME="${{ inputs.passengers }}-${{ inputs.product }}-${{ inputs.position }}"
+          NAME="${NAME//all/all}"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "dir=gh-pages/$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Copy previous history
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p allure-results/history
+          if [ -d "${{ steps.report.outputs.dir }}/history" ]; then
+            cp -r ${{ steps.report.outputs.dir }}/history/* allure-results/history/ 2>/dev/null || true
+          fi
+
+      - name: Generate Allure report
+        uses: simple-elf/allure-report-action@v1.12
+        if: always()
+        with:
+          allure_results: allure-results
+          allure_report: allure-report
+          allure_history: allure-history
+          keep_reports: 30
+
+      - name: Prepare GitHub Pages deployment
+        if: always()
+        run: |
+          # Create directory for this specific report
+          mkdir -p gh-pages-deploy/${{ steps.report.outputs.name }}
+          cp -r allure-report/* gh-pages-deploy/${{ steps.report.outputs.name }}/
+          cp -r allure-history/* gh-pages-deploy/${{ steps.report.outputs.name }}/ 2>/dev/null || true
+
+          # Copy existing reports from gh-pages
+          if [ -d "gh-pages" ]; then
+            for dir in gh-pages/*/; do
+              dirname=$(basename "$dir")
+              if [ "$dirname" != "${{ steps.report.outputs.name }}" ] && [ -d "$dir" ]; then
+                cp -r "$dir" "gh-pages-deploy/$dirname" 2>/dev/null || true
+              fi
+            done
+          fi
+
+          # Generate index page
+          cat > gh-pages-deploy/index.html << 'INDEXEOF'
+          <!DOCTYPE html>
+          <html lang="he" dir="rtl">
+          <head>
+            <meta charset="UTF-8">
+            <title>Eshet Tours — Regression Test Reports</title>
+            <style>
+              body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; background: #0d1117; color: #e6edf3; }
+              h1 { border-bottom: 1px solid #30363d; padding-bottom: 16px; }
+              .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 24px; }
+              .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; text-decoration: none; color: #e6edf3; transition: border-color 0.2s; }
+              .card:hover { border-color: #58a6ff; }
+              .card h3 { margin: 0 0 8px; color: #58a6ff; }
+              .card p { margin: 0; font-size: 14px; color: #8b949e; }
+              .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; margin-left: 4px; }
+              .single { background: #1f6feb33; color: #58a6ff; }
+              .family { background: #8957e533; color: #bc8cff; }
+            </style>
+          </head>
+          <body>
+            <h1>Eshet Tours — Regression Test Reports</h1>
+            <p>דוחות בדיקות רגרסיה אוטומטיות. לחצו על כרטיס לצפייה בדוח Allure.</p>
+            <div class="grid" id="reports"></div>
+            <script>
+              const labels = {
+                organized: 'מאורגנים', packages: 'חבילות נופש', flight_hotel: 'טיסה ומלון',
+                flights: 'טיסות', internal_flights: 'טיסות פנים', hotels: 'מלונות חו"ל',
+                domestic: 'מלונות פנים', all: 'הכל', single: 'יחיד', family: 'משפחה',
+                first: 'ראשון', middle: 'אמצעי', last: 'אחרון'
+              };
+              fetch('.').then(r => r.text()).then(html => {
+                const dirs = [...html.matchAll(/href="([^"]+)\/"/g)].map(m => m[1])
+                  .filter(d => d !== '.' && d !== '..' && !d.startsWith('.'));
+                const grid = document.getElementById('reports');
+                dirs.forEach(dir => {
+                  const [passengers, product, position] = dir.split('-');
+                  const a = document.createElement('a');
+                  a.className = 'card'; a.href = dir + '/';
+                  a.innerHTML = '<h3>' + (labels[product]||product) + '</h3>'
+                    + '<p><span class="badge ' + passengers + '">' + (labels[passengers]||passengers) + '</span>'
+                    + ' <span class="badge">' + (labels[position]||position) + '</span></p>';
+                  grid.appendChild(a);
+                });
+              });
+            </script>
+          </body>
+          </html>
+          INDEXEOF
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        if: always()
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: gh-pages-deploy
+          keep_files: false
+
+      - name: Upload Allure results as artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: allure-report-${{ steps.report.outputs.name }}
+          path: allure-report/
+          retention-days: 30
+
+      - name: Post report link
+        if: always()
+        run: |
+          OWNER="${{ github.repository_owner }}"
+          REPO="${{ github.event.repository.name }}"
+          REPORT="${{ steps.report.outputs.name }}"
+          echo "### Allure Report" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Open report](https://${OWNER}.github.io/${REPO}/${REPORT}/)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "[All reports](https://${OWNER}.github.io/${REPO}/)" >> "$GITHUB_STEP_SUMMARY"
