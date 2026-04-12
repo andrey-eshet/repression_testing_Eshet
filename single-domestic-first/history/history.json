@@ -1,1 +1,1 @@
-{}
+{"893e0a24bc2373fcde36b3c84a9656b5":{"statistic":{"failed":0,"broken":1,"skipped":0,"passed":0,"unknown":0,"total":1},"items":[{"uid":"55281dddf7cbb640","status":"broken","statusDetails":"playwright._impl._errors.TimeoutError: Page.wait_for_selector: Timeout 90000ms exceeded.\nCall log:\n  - waiting for locator(\"button.result-action-btn\") to be visible","time":{"start":1775977110490,"stop":1775977200974,"duration":90484}}]}}
