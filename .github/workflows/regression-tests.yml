@@ -1,7 +1,6 @@
 name: Regression Tests
 
 on:
-  # Manual trigger with options
   workflow_dispatch:
     inputs:
       product:
@@ -57,20 +56,24 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
       - name: Install Playwright browsers
         run: |
           playwright install chromium
           playwright install-deps chromium
 
+      - name: Install Allure CLI
+        run: |
+          curl -sL https://github.com/allure-framework/allure2/releases/download/2.34.0/allure-2.34.0.tgz -o allure.tgz
+          tar -xzf allure.tgz
+          echo "$PWD/allure-2.34.0/bin" >> "$GITHUB_PATH"
+
       - name: Build pytest command
         id: cmd
         run: |
           CMD="python -m pytest -v --tb=short"
 
-          # Marker filter
           MARKERS=""
           if [ "${{ inputs.passengers }}" != "all" ]; then
             MARKERS="${{ inputs.passengers }}"
@@ -86,7 +89,6 @@ jobs:
             CMD="$CMD -m \"$MARKERS\""
           fi
 
-          # Position filter
           if [ "${{ inputs.position }}" != "all" ]; then
             CMD="$CMD -k \"${{ inputs.position }}\""
           fi
@@ -103,61 +105,47 @@ jobs:
           HEADLESS: "true"
           SEARCH_TIMEOUT: "90000"
           PAGE_TIMEOUT: "45000"
-        run: |
-          eval ${{ steps.cmd.outputs.cmd }} || true
-
-      - name: Get Allure history
-        uses: actions/checkout@v4
-        if: always()
-        continue-on-error: true
-        with:
-          ref: gh-pages
-          path: gh-pages
+        run: eval ${{ steps.cmd.outputs.cmd }} || true
 
       - name: Build report name
         id: report
         if: always()
         run: |
           NAME="${{ inputs.passengers }}-${{ inputs.product }}-${{ inputs.position }}"
-          NAME="${NAME//all/all}"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "dir=gh-pages/$NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Copy previous history
+      - name: Get Allure history from gh-pages
         if: always()
         continue-on-error: true
         run: |
-          mkdir -p allure-results/history
-          if [ -d "${{ steps.report.outputs.dir }}/history" ]; then
-            cp -r ${{ steps.report.outputs.dir }}/history/* allure-results/history/ 2>/dev/null || true
+          git fetch origin gh-pages:gh-pages 2>/dev/null || true
+          if git show gh-pages:${{ steps.report.outputs.name }}/history/history.json > /dev/null 2>&1; then
+            mkdir -p allure-results/history
+            git show gh-pages:${{ steps.report.outputs.name }}/history/ 2>/dev/null | while read f; do
+              git show "gh-pages:${{ steps.report.outputs.name }}/history/$f" > "allure-results/history/$f" 2>/dev/null || true
+            done
           fi
 
       - name: Generate Allure report
-        uses: simple-elf/allure-report-action@v1.12
         if: always()
-        with:
-          allure_results: allure-results
-          allure_report: allure-report
-          allure_history: allure-history
-          keep_reports: 30
+        run: allure generate allure-results -o allure-report --clean
 
-      - name: Prepare GitHub Pages deployment
+      - name: Prepare GitHub Pages
         if: always()
         run: |
-          # Create directory for this specific report
-          mkdir -p gh-pages-deploy/${{ steps.report.outputs.name }}
-          cp -r allure-report/* gh-pages-deploy/${{ steps.report.outputs.name }}/
-          cp -r allure-history/* gh-pages-deploy/${{ steps.report.outputs.name }}/ 2>/dev/null || true
+          mkdir -p gh-pages-deploy
 
-          # Copy existing reports from gh-pages
-          if [ -d "gh-pages" ]; then
-            for dir in gh-pages/*/; do
-              dirname=$(basename "$dir")
-              if [ "$dirname" != "${{ steps.report.outputs.name }}" ] && [ -d "$dir" ]; then
-                cp -r "$dir" "gh-pages-deploy/$dirname" 2>/dev/null || true
-              fi
-            done
+          # Checkout existing gh-pages content
+          git worktree add gh-pages-tmp gh-pages 2>/dev/null || true
+          if [ -d "gh-pages-tmp" ]; then
+            cp -r gh-pages-tmp/* gh-pages-deploy/ 2>/dev/null || true
+            rm -rf gh-pages-deploy/.git
+            git worktree remove gh-pages-tmp --force 2>/dev/null || true
           fi
+
+          # Copy new report (overwrite if same name)
+          rm -rf "gh-pages-deploy/${{ steps.report.outputs.name }}"
+          cp -r allure-report "gh-pages-deploy/${{ steps.report.outputs.name }}"
 
           # Generate index page
           cat > gh-pages-deploy/index.html << 'INDEXEOF'
@@ -190,24 +178,29 @@ jobs:
                 domestic: 'מלונות פנים', all: 'הכל', single: 'יחיד', family: 'משפחה',
                 first: 'ראשון', middle: 'אמצעי', last: 'אחרון'
               };
-              fetch('.').then(r => r.text()).then(html => {
-                const dirs = [...html.matchAll(/href="([^"]+)\/"/g)].map(m => m[1])
-                  .filter(d => d !== '.' && d !== '..' && !d.startsWith('.'));
-                const grid = document.getElementById('reports');
-                dirs.forEach(dir => {
-                  const [passengers, product, position] = dir.split('-');
-                  const a = document.createElement('a');
-                  a.className = 'card'; a.href = dir + '/';
-                  a.innerHTML = '<h3>' + (labels[product]||product) + '</h3>'
-                    + '<p><span class="badge ' + passengers + '">' + (labels[passengers]||passengers) + '</span>'
-                    + ' <span class="badge">' + (labels[position]||position) + '</span></p>';
-                  grid.appendChild(a);
-                });
+              const reportDirs = REPORT_DIRS_PLACEHOLDER;
+              const grid = document.getElementById('reports');
+              reportDirs.forEach(dir => {
+                const parts = dir.split('-');
+                const passengers = parts[0];
+                const product = parts.slice(1, -1).join('_');
+                const position = parts[parts.length - 1];
+                const a = document.createElement('a');
+                a.className = 'card'; a.href = dir + '/';
+                a.innerHTML = '<h3>' + (labels[product]||product) + '</h3>'
+                  + '<p><span class="badge ' + passengers + '">' + (labels[passengers]||passengers) + '</span>'
+                  + ' <span class="badge">' + (labels[position]||position) + '</span></p>';
+                grid.appendChild(a);
               });
             </script>
           </body>
           </html>
           INDEXEOF
+
+          # Replace placeholder with actual directory list
+          DIRS=$(cd gh-pages-deploy && find . -maxdepth 1 -type d ! -name '.' | sed 's|./||' | grep -v '^\.' | sort)
+          DIRS_JSON=$(echo "$DIRS" | jq -R -s 'split("\n") | map(select(length > 0))')
+          sed -i "s|REPORT_DIRS_PLACEHOLDER|$DIRS_JSON|g" gh-pages-deploy/index.html
 
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
@@ -217,7 +210,7 @@ jobs:
           publish_dir: gh-pages-deploy
           keep_files: false
 
-      - name: Upload Allure results as artifact
+      - name: Upload Allure report artifact
         uses: actions/upload-artifact@v4
         if: always()
         with:
