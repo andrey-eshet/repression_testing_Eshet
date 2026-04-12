@@ -72,7 +72,7 @@ jobs:
       - name: Build pytest command
         id: cmd
         run: |
-          CMD="python -m pytest -v --tb=short"
+          CMD="python -m pytest -v --tb=long -s"
 
           MARKERS=""
           if [ "${{ inputs.passengers }}" != "all" ]; then
